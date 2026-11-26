@@ -1,4 +1,5 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
+import { generateEmbedding, retrieveSimilarDocuments } from "@/src/api/rag";
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   // Handle CORS preflight
@@ -28,6 +29,30 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     const GROQ_API_KEY = process.env.GROQ_API_KEY;
     if (!GROQ_API_KEY) throw new Error("GROQ_API_KEY not configured");
+
+    // RAG: Retrieve relevant documents to augment the prompt
+    let ragContext = "";
+    try {
+      // Construct a text representation of the current context for embedding
+      const contextText = `
+        Prompt: ${prompt}
+        Theme: ${theme || ""}
+        Character: ${characterName || ""}
+        Mood: ${mood || ""}
+        Previous Story: ${previousStory || ""}
+        Chosen Option: ${chosenOption || ""}
+        Chapter: ${chapterNumber}/${totalChapters}
+      `.trim();
+
+      const embedding = await generateEmbedding(contextText);
+      const similarDocs = await retrieveSimilarDocuments(embedding, 3); // top 3
+      if (similarDocs.length > 0) {
+        ragContext = "\n\nRelevant background information:\n" + similarDocs.map(doc => `- ${doc.content}`).join("\n");
+      }
+    } catch (ragError) {
+      // Fail gracefully: if RAG fails, we continue without it
+      console.warn("RAG retrieval failed, proceeding without context:", ragError);
+    }
 
     const isFirstChapter = chapterNumber === 1;
     const isFinalChapter = chapterNumber >= totalChapters;
